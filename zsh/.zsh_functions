@@ -1,0 +1,108 @@
+# Personal shell functions, sourced from ~/.zshrc
+
+# ---------- Navigation ----------
+# mkcd dir: create a directory and cd into it
+mkcd() { mkdir -p -- "$1" && cd -- "$1"; }
+
+# up [N]: go up N directory levels (default 1)
+up() {
+  local n=${1:-1} p=""
+  for ((i = 0; i < n; i++)); do p+="../"; done
+  cd "${p:-.}"
+}
+
+# cdf: fuzzy-jump to a subdirectory
+cdf() {
+  local dir
+  dir=$(fd --type d --hidden --exclude .git "${1:-.}" | fzf --height 40% --reverse) && cd -- "$dir"
+}
+
+# ---------- Inspection ----------
+# fkill: pick processes with fzf and kill them (default SIGTERM, or pass a signal number)
+fkill() {
+  local pids
+  pids=$(ps -ef | sed 1d | fzf -m --height 50% --reverse | awk '{print $2}') || return
+  [[ -n $pids ]] && echo "$pids" | xargs kill -"${1:-15}"
+}
+
+# port N: show what is listening on a TCP port
+port() {
+  [[ -n $1 ]] || { echo "usage: port <number>"; return 1; }
+  lsof -nP -iTCP:"$1" -sTCP:LISTEN
+}
+
+# myip: local and public IP
+myip() {
+  echo "local:  $(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)"
+  echo "public: $(curl -s --max-time 5 https://ifconfig.me)"
+}
+
+# path: print $PATH one entry per line
+path() { print -rl -- $path; }
+
+# ---------- Maintenance ----------
+# brewup: update, upgrade and clean up Homebrew
+brewup() { brew update && brew upgrade && brew cleanup; }
+
+# zprof: average zsh startup time over 5 runs
+zprof() {
+  local i s=$EPOCHREALTIME
+  for i in {1..5}; do zsh -i -c exit >/dev/null 2>&1; done
+  printf 'avg startup: %.3fs\n' $(( (EPOCHREALTIME - s) / 5 ))
+}
+
+# ---------- Git ----------
+# fgb: fuzzy-switch git branch
+fgb() {
+  local branch
+  branch=$(git branch --all --format='%(refname:short)' | sed 's#^origin/##' | sort -u |
+    fzf --height 40% --reverse) && git switch "$branch"
+}
+
+# ---------- Secrets (macOS Keychain) ----------
+# with-secret NAME cmd...: run cmd with NAME exported from the Keychain, only for that command
+# Add a secret with: security add-generic-password -a "$USER" -s NAME -w
+with-secret() {
+  local name=$1; shift
+  [[ -n $name && $# -gt 0 ]] || { echo "usage: with-secret NAME command [args]"; return 1; }
+  local val
+  val=$(security find-generic-password -a "$USER" -s "$name" -w 2>/dev/null) ||
+    { echo "with-secret: '$name' not found in Keychain" >&2; return 1; }
+  env "$name=$val" "$@"
+}
+
+# ---------- Docker ----------
+if command -v docker &>/dev/null; then
+  # dsh [shell]: pick a running container and open a shell in it
+  dsh() {
+    local c
+    c=$(docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}' | fzf --height 40% --reverse | cut -f1) &&
+      docker exec -it "$c" "${1:-sh}"
+  }
+
+  # dclean: prune unused Docker data after confirmation
+  dclean() {
+    read -q "REPLY?Remove stopped containers, unused networks and dangling images? [y/N] " || { echo; return 1; }
+    echo; docker system prune
+  }
+fi
+
+# ---------- Kubernetes ----------
+if command -v kubectl &>/dev/null; then
+  alias k='kubectl'
+  compdef k=kubectl 2>/dev/null
+
+  # kctx: fuzzy-switch kubectl context
+  kctx() {
+    local ctx
+    ctx=$(kubectl config get-contexts -o name | fzf --height 40% --reverse) &&
+      kubectl config use-context "$ctx"
+  }
+
+  # kns: fuzzy-switch namespace for the current context
+  kns() {
+    local ns
+    ns=$(kubectl get namespaces -o name | sed 's#namespace/##' | fzf --height 40% --reverse) &&
+      kubectl config set-context --current --namespace="$ns"
+  }
+fi
